@@ -1,0 +1,55 @@
+{
+    "name": "3DS QR Server",
+    "repo": "ghcr.io/gnolnos/3ds-qr-server:latest",
+    "registry": "https://github.com/gnolnos/3ds-qr-server/pkgs/container/3ds-qr-server",
+    "network": "bridge",
+    "custom_ip": null,
+    "default_shell": "bash",
+    "privileged": false,
+    "extra_parameters": "--restart=unless-stopped",
+    "post_parameters": null,
+    "cpu_set": null,
+    "web_ui_url": "http://[IP]:[PORT:8789]/",
+    "icon": "https://raw.githubusercontent.com/gnolnos/mos-hub-templates/main/images/3ds-qr-server.png",
+    "category": "Tools",
+    "project": "https://github.com/gnolnos/3ds-qr-server",
+    "support": "https://github.com/gnolnos/3ds-qr-server/issues",
+    "readme_url": "https://github.com/gnolnos/3ds-qr-server",
+    "description": "3DS CIA QR Server - serve your .cia library with QR codes for FBI install. Open the page from any device, scan the QR with FBI (Remote Install → Scan QR Code) and the 3DS downloads the game straight from your server. Drop a new .cia into the mounted folder and refresh - no restart, no cache. Downloads support HTTP Range (FBI can resume). QR URLs follow the Host header, so open the page from any address the 3DS can reach; the 3DS has old TLS, prefer plain HTTP on your LAN.",
+    "donate": "https://github.com/sponsors/gnolnos",
+    "requires": null,
+    "paths": [
+        {
+            "name": "CIA directory",
+            "host": "/mnt/cache/appdata/3ds-qr-server/cias",
+            "container": "/data",
+            "description": "Folder containing your .cia files. Drop a new .cia in and refresh the page - no restart needed. Read-only is fine.",
+            "required": true
+        }
+    ],
+    "ports": [
+        {
+            "name": "WebUI",
+            "host": "8789",
+            "container": "8000",
+            "protocol": "tcp",
+            "description": "Web page with QR codes + direct links.",
+            "required": true,
+            "mask": false
+        }
+    ],
+    "variables": [
+        {
+            "name": "PORT",
+            "key": "PORT",
+            "value": "8000",
+            "description": "Container port (mapped to host port 8789).",
+            "required": false,
+            "mask": false,
+            "display": "advanced",
+            "default": "8000"
+        }
+    ],
+    "devices": [],
+    "labels": []
+}
