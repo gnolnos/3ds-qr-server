@@ -4,9 +4,16 @@
 FBI on the 3DS: Remote Install -> Scan QR Code -> points at /cia/<file>.
 QR URLs are derived from the Host header, so open the page from any
 address the 3DS can reach (LAN IP or domain) and the QR matches it.
+
+Filenames are auto-sanitized for the URL/QR: spaces, parentheses and
+other characters that break FBI's QR downloader are replaced with '-'
+(e.g. "Fire Emblem Awakening - DLC (USA).cia" -> "Fire-Emblem-Awakening-DLC-USA.cia").
+The on-disk file keeps its original name; the server maps the sanitized
+URL name back to the real file.
 """
 import io
 import os
+import re
 from pathlib import Path
 
 import qrcode
@@ -16,6 +23,46 @@ DATA_DIR = Path(os.environ.get("CIA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8000"))
 
 app = Flask(__name__)
+
+# Anything outside [A-Za-z0-9._-] is unsafe in a URL path segment for
+# FBI's QR downloader -> replaced with '-'.
+_UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
+_DASHES = re.compile(r"-{2,}")
+
+
+def sanitize(name: str) -> str:
+    """Return a URL-safe version of a filename (spaces, parens, ... -> '-')."""
+    stem, ext = os.path.splitext(name)
+    clean = _UNSAFE.sub("-", stem)
+    clean = _DASHES.sub("-", clean).strip("-")
+    if not clean:
+        clean = "file"
+    return clean + ext
+
+
+def build_index():
+    """Map sanitized URL name -> real Path, resolving collisions with -2, -3..."""
+    mapping = {}
+    for p in sorted(DATA_DIR.iterdir()) if DATA_DIR.is_dir() else []:
+        if not p.is_file() or p.suffix.lower() != ".cia":
+            continue
+        base = sanitize(p.name)
+        s = base
+        n = 1
+        while s in mapping:
+            n += 1
+            stem, ext = os.path.splitext(base)
+            s = f"{stem}-{n}{ext}"
+        mapping[s] = p
+    return mapping
+
+
+def human_size(n):
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if n < 1024 or unit == "GiB":
+            return f"{n:.1f} {unit}" if unit != "B" else f"{n} B"
+        n /= 1024
+
 
 HTML = """<!doctype html>
 <html lang="en">
@@ -39,6 +86,7 @@ HTML = """<!doctype html>
                  background: #fff; border-radius: 6px; padding: 6px; }
   .name { font-size: 13px; font-weight: 600; text-align: center; word-break: break-all;
           line-height: 1.35; min-height: 36px; }
+  .urlname { color: #8b949e; font-size: 11px; text-align: center; word-break: break-all; }
   .size { color: #8b949e; font-size: 12px; }
   a.dl { color: #58a6ff; font-size: 12px; text-decoration: none; }
   a.dl:hover { text-decoration: underline; }
@@ -54,10 +102,11 @@ HTML = """<!doctype html>
 <div class="grid">
   {% for c in cards %}
   <div class="card">
-    <img class="qr" src="/qr/{{ c.name }}" alt="QR">
+    <img class="qr" src="/qr/{{ c.url_name }}" alt="QR">
     <div class="name">{{ c.name }}</div>
+    <div class="urlname">{{ c.url_name }}</div>
     <div class="size">{{ c.size }}</div>
-    <a class="dl" href="/cia/{{ c.name }}">Direct link</a>
+    <a class="dl" href="/cia/{{ c.url_name }}">Direct link</a>
   </div>
   {% endfor %}
 </div>
@@ -69,30 +118,20 @@ HTML = """<!doctype html>
 """
 
 
-def cia_files():
-    if not DATA_DIR.is_dir():
-        return []
-    return sorted(p for p in DATA_DIR.iterdir() if p.is_file() and p.suffix.lower() == ".cia")
-
-
-def human_size(n):
-    for unit in ("B", "KiB", "MiB", "GiB"):
-        if n < 1024 or unit == "GiB":
-            return f"{n:.1f} {unit}" if unit != "B" else f"{n} B"
-        n /= 1024
-
-
 @app.route("/")
 def index():
-    files = cia_files()
-    cards = [{"name": p.name, "size": human_size(p.stat().st_size)} for p in files]
-    return render_template_string(HTML, cards=cards, count=len(files), data_dir=DATA_DIR)
+    mapping = build_index()
+    cards = [
+        {"name": p.name, "url_name": s, "size": human_size(p.stat().st_size)}
+        for s, p in mapping.items()
+    ]
+    return render_template_string(HTML, cards=cards, count=len(cards), data_dir=DATA_DIR)
 
 
 @app.route("/qr/<path:name>")
 def qr(name):
-    p = DATA_DIR / name
-    if not p.is_file():
+    p = build_index().get(name)
+    if p is None:
         abort(404)
     url = f"{request.host_url.rstrip('/')}/cia/{name}"
     img = qrcode.make(url, box_size=10, border=2)
@@ -104,8 +143,8 @@ def qr(name):
 
 @app.route("/cia/<path:name>")
 def cia(name):
-    p = DATA_DIR / name
-    if not p.is_file():
+    p = build_index().get(name)
+    if p is None:
         abort(404)
     return send_file(p, mimetype="application/octet-stream", conditional=True)
 
